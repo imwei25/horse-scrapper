@@ -2,7 +2,7 @@
 """
 文献检索 + 企业微信群推送（纯标准库，无需 pip 安装）。
 
-- 检索：Europe PMC（参考 scientific-discover 的 literature-review/search.py）。
+- 检索：Europe PMC + OpenAlex 两源合并、跨源去重（DOI / PMID / 标题）。
 - 推送：企业微信群机器人 webhook（参考 spiderly 的 dispatch/notify.py）。
 
 被 server.py 调用，也可单独运行自测：
@@ -26,6 +26,7 @@ if hasattr(sys.stdout, "reconfigure"):
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 EPMC = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
+OPENALEX_WORKS = "https://api.openalex.org/works"
 UA = {"User-Agent": "lit-search/1.0"}
 TIMEOUT = 30
 
@@ -78,9 +79,25 @@ def _get_json(url, params):
     return {}
 
 
-def search(query, limit=40, since=None):
-    """检索 Europe PMC，since=年份则只取该年及以后（配合 year 过滤实现"今年"）。
-    返回去重后的文献列表（dict）。"""
+def _blank_record(key):
+    """统一的文献记录骨架，两源共用，保证字段一致、便于合并。"""
+    return {
+        "id": key,
+        "title": "", "authors": "", "year": "", "journal": "",
+        "issn": "",
+        "journal_impact": None,      # 由 enrich_impact 回填
+        "design": "other",
+        "doi": "", "pmid": "", "cites": 0,
+        "abstract": "",
+        "abstract_zh": "",           # 由 translate 回填（中文翻译）
+        "abstract_conclusion": "",   # 由 translate 回填（一句话核心结论）
+        "url": "",
+        "source": "",                # 命中来源：europepmc / openalex / 两者
+    }
+
+
+def _search_epmc(query, limit=40, since=None):
+    """检索 Europe PMC，since=年份则只取该年及以后。返回源内去重的列表。"""
     q = query.strip()
     if since:
         q += f" AND (FIRST_PDATE:[{since}-01-01 TO 3000-12-31])"
@@ -104,47 +121,217 @@ def search(query, limit=40, since=None):
             jrn = rec.get("journalInfo", {}).get("journal", {}) or {}
             # issn/essn 用于向 OpenAlex 查影响力指数（参考 main 分支 impactfactor.py）
             issn = (jrn.get("issn") or jrn.get("essn") or "").strip().upper()
-            out.append({
-                "id": key,
+            p = _blank_record(key)
+            p.update({
                 "title": (rec.get("title") or "").strip().rstrip("."),
                 "authors": (rec.get("authorString") or "").strip(),
                 "year": str(rec.get("pubYear", "") or ""),
                 "journal": jrn.get("title", "") or "",
                 "issn": issn,
-                "journal_impact": None,   # 由 enrich_impact 回填
                 "design": classify(f"{rec.get('title','')} {abstract}"),
                 "doi": doi,
                 "pmid": rec.get("pmid", "") or "",
                 "cites": rec.get("citedByCount", 0) or 0,
                 "abstract": abstract,
-                "abstract_zh": "",        # 由 translate 回填（中文翻译）
-                "abstract_conclusion": "",  # 由 translate 回填（一句话核心结论）
                 "url": (f"https://doi.org/{doi}" if doi
                         else (f"https://europepmc.org/article/MED/{rec.get('pmid')}"
                               if rec.get("pmid") else "")),
+                "source": "europepmc",
             })
+            out.append(p)
         nxt = d.get("nextCursorMark")
         if not nxt or nxt == cursor:
             break
         cursor = nxt
         time.sleep(0.34)
+    return out
+
+
+def _oa_abstract(inv):
+    """OpenAlex 摘要以 inverted index 存储，按词位置还原成正文。"""
+    if not inv:
+        return ""
+    words = []
+    for w, idxs in inv.items():
+        for i in idxs:
+            words.append((i, w))
+    words.sort(key=lambda x: x[0])
+    return strip_html(" ".join(w for _, w in words))
+
+
+def _search_openalex(query, limit=40, since=None, email=""):
+    """检索 OpenAlex works，since=年份则只取该年及以后。返回源内去重的列表。"""
+    out, seen, cursor = [], set(), "*"
+    select = ("id,doi,title,display_name,publication_year,authorships,"
+              "primary_location,ids,cited_by_count,abstract_inverted_index")
+    while len(out) < limit:
+        params = {
+            "search": query.strip(),
+            "per_page": str(min(200, limit - len(out))),
+            "cursor": cursor,
+            "select": select,
+        }
+        if since:
+            params["filter"] = f"from_publication_date:{since}-01-01"
+        if email:
+            params["mailto"] = email
+        d = _get_json(OPENALEX_WORKS, params)
+        batch = d.get("results", []) or []
+        if not batch:
+            break
+        for rec in batch:
+            doi = _norm_doi(rec.get("doi"))
+            ids = rec.get("ids") or {}
+            m = re.search(r"(\d+)", str(ids.get("pmid") or ""))
+            pmid = m.group(1) if m else ""
+            key = doi or pmid or rec.get("id") or ""
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            abstract = _oa_abstract(rec.get("abstract_inverted_index"))
+            src = (rec.get("primary_location") or {}).get("source") or {}
+            issn = (src.get("issn_l") or "").strip().upper()
+            if not issn:
+                lst = src.get("issn") or []
+                issn = (lst[0] if lst else "").strip().upper()
+            authors = ", ".join(
+                (a.get("author") or {}).get("display_name", "")
+                for a in (rec.get("authorships") or []) if a.get("author"))
+            title = (rec.get("title") or rec.get("display_name")
+                     or "").strip().rstrip(".")
+            p = _blank_record(key)
+            p.update({
+                "title": title,
+                "authors": authors.strip(),
+                "year": str(rec.get("publication_year") or ""),
+                "journal": src.get("display_name", "") or "",
+                "issn": issn,
+                "design": classify(f"{title} {abstract}"),
+                "doi": doi,
+                "pmid": pmid,
+                "cites": rec.get("cited_by_count", 0) or 0,
+                "abstract": abstract,
+                "url": (f"https://doi.org/{doi}" if doi
+                        else (f"https://pubmed.ncbi.nlm.nih.gov/{pmid}" if pmid
+                              else rec.get("id", "") or "")),
+                "source": "openalex",
+            })
+            out.append(p)
+        cursor = (d.get("meta") or {}).get("next_cursor")
+        if not cursor:
+            break
+        time.sleep(0.1)
+    return out
+
+
+def _norm_doi(doi):
+    d = (doi or "").strip().lower()
+    return re.sub(r"^https?://(dx\.)?doi\.org/", "", d)
+
+
+def _norm_title(t):
+    """标题归一化：去标签、转小写、去掉所有空白与标点，跨脚本可用。"""
+    t = re.sub(r"<[^>]+>", "", (t or "")).lower()
+    return re.sub(r"[\s\W_]+", "", t, flags=re.UNICODE)
+
+
+def _merge_records(dst, src):
+    """把 src 的信息并入 dst（同一篇文献的两源命中）：取更全的字段。"""
+    if len(src.get("abstract") or "") > len(dst.get("abstract") or ""):
+        dst["abstract"] = src["abstract"]
+    for f in ("title", "authors", "year", "journal", "issn", "doi", "pmid", "url"):
+        if not (dst.get(f) or "").strip() and (src.get(f) or "").strip():
+            dst[f] = src[f]
+    dst["cites"] = max(int(dst.get("cites") or 0), int(src.get("cites") or 0))
+    if dst.get("design") in (None, "", "other") \
+            and src.get("design") not in (None, "", "other"):
+        dst["design"] = src["design"]
+    srcs = {x for x in (dst.get("source", ""), src.get("source", "")) if x}
+    dst["source"] = "+".join(sorted(srcs))
+    return dst
+
+
+def _dedup_merge(papers):
+    """跨源去重合并：按 归一化DOI → PMID → 归一化标题 依次判重，命中即合并。"""
+    by_doi, by_pmid, by_title = {}, {}, {}
+    result = []
+
+    def register(p):
+        d = _norm_doi(p.get("doi"))
+        if d:
+            by_doi[d] = p
+        pm = (p.get("pmid") or "").strip()
+        if pm:
+            by_pmid[pm] = p
+        t = _norm_title(p.get("title"))
+        if t:
+            by_title[t] = p
+
+    for p in papers:
+        d = _norm_doi(p.get("doi"))
+        pm = (p.get("pmid") or "").strip()
+        t = _norm_title(p.get("title"))
+        ex = None
+        if d and d in by_doi:
+            ex = by_doi[d]
+        elif pm and pm in by_pmid:
+            ex = by_pmid[pm]
+        elif t and t in by_title:
+            ex = by_title[t]
+        if ex is None:
+            result.append(p)
+            register(p)
+        else:
+            _merge_records(ex, p)
+            register(ex)   # 合并后可能补上了 doi/pmid，重新登记指向存活记录
+    return result
+
+
+def search(query, limit=40, since=None):
+    """并查 Europe PMC + OpenAlex 两源，跨源去重合并后按 年份→被引 排序。
+    since=年份则只取该年及以后（配合 year 过滤实现"今年"）。任一源失败不影响另一源。"""
+    epmc, oa = [], []
+    try:
+        epmc = _search_epmc(query, limit=limit, since=since)
+    except Exception:
+        epmc = []
+    try:
+        oa = _search_openalex(query, limit=limit, since=since)
+    except Exception:
+        oa = []
+    merged = _dedup_merge(epmc + oa)
 
     def _int(v):
         try:
             return int(v)
         except (TypeError, ValueError):
             return 0
-    out.sort(key=lambda x: (_int(x["year"]), _int(x["cites"])), reverse=True)
-    return out
+    merged.sort(key=lambda x: (_int(x["year"]), _int(x["cites"])), reverse=True)
+    return merged[:limit]
 
 
-def search_this_year(query, limit=20):
-    """按需求：筛选"今年"的文献，并按被引数从高到低排名。"""
+def search_this_year(query, limit=20, email="", by_impact=True, pool_factor=3):
+    """筛选"今年"的文献并排名。
+
+    by_impact=True（默认）——影响力优先抓取：先抓 limit*pool_factor 的更大候选池，
+        富集期刊影响力因子后按 影响力因子→被引 排序，取前 limit。这样高 IF 期刊的
+        论文即使相关度排名靠后，也能被"捞"进结果，实现"优先高影响力期刊"。
+    by_impact=False——仅按被引数排名（旧行为，不额外富集 IF、不扩池）。
+    email 用于 OpenAlex 礼貌池（可留空）。"""
     year = datetime.date.today().year
-    rows = search(query, limit=limit, since=year)
+    if not by_impact:
+        rows = search(query, limit=limit, since=year)
+        rows = [r for r in rows if r["year"] == str(year)]
+        rows.sort(key=lambda r: int(r.get("cites") or 0), reverse=True)
+        return rows
+    pool = max(limit, min(limit * max(1, pool_factor), 200))
+    rows = search(query, limit=pool, since=year)
     rows = [r for r in rows if r["year"] == str(year)]
-    rows.sort(key=lambda r: int(r.get("cites") or 0), reverse=True)
-    return rows
+    enrich_impact(rows, email=email)   # 就地回填 journal_impact
+    rows.sort(key=lambda r: (
+        r.get("journal_impact") if r.get("journal_impact") is not None else -1.0,
+        int(r.get("cites") or 0)), reverse=True)
+    return rows[:limit]
 
 
 # ---------- 期刊影响力富集（参考 main 分支 backend/app/impactfactor.py）----------

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tellgen LitPusher - install (create local .venv). Linux / macOS.
+# Niuma LitPusher - install (create local .venv). Linux / macOS.
 set -e
 cd "$(dirname "$0")"
 

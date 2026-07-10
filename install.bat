@@ -2,7 +2,7 @@
 chcp 65001 >nul
 cd /d "%~dp0"
 echo ==================================================
-echo    Tellgen LitPusher  -  install (create .venv)
+echo    Niuma LitPusher  -  install (create .venv)
 echo ==================================================
 
 set "PY="

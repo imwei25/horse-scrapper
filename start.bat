@@ -9,6 +9,12 @@ if not exist ".venv\Scripts\python.exe" (
   if not exist ".venv\Scripts\python.exe" exit /b 1
 )
 
-echo Starting Tellgen LitPusher ...
+rem Kill any old server still holding port 8760, so we never connect to a stale version
+echo Freeing port 8760 (stopping old server if any) ...
+for /f "tokens=5" %%P in ('netstat -ano ^| findstr ":8760" ^| findstr "LISTENING"') do (
+  taskkill /F /PID %%P >nul 2>&1
+)
+
+echo Starting Niuma LitPusher ...
 ".venv\Scripts\python.exe" server.py
 if errorlevel 1 pause
