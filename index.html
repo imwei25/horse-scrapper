@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>文献检索 · 一键推送企微</title>
+<style>
+  * { box-sizing: border-box; }
+  :root { --brand:#2b6cb0; --brand-d:#234e7d; --bg:#f4f6f9; --line:#e2e8f0; --muted:#718096; }
+  body { margin:0; font-family:"Microsoft YaHei","微软雅黑",-apple-system,Arial,sans-serif;
+         background:var(--bg); color:#1a202c; }
+  header { background:linear-gradient(135deg,var(--brand),var(--brand-d)); color:#fff;
+           padding:22px 28px; }
+  header h1 { margin:0; font-size:20px; }
+  header p { margin:6px 0 0; opacity:.85; font-size:13px; }
+  .wrap { max-width:980px; margin:0 auto; padding:22px 18px 60px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:10px;
+          padding:18px; margin-bottom:16px; box-shadow:0 1px 3px rgba(0,0,0,.04); }
+  .search-row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  input[type=text], input[type=number] { padding:11px 13px; border:1px solid var(--line);
+          border-radius:8px; font-size:15px; }
+  #kw { flex:1; min-width:220px; }
+  #limit, #minif { width:130px; }
+  label.inline { font-size:13px; color:#4a5568; display:flex; align-items:center; gap:6px; }
+  button { cursor:pointer; border:none; border-radius:8px; font-size:15px; padding:11px 20px;
+           background:var(--brand); color:#fff; font-weight:600; transition:.15s; }
+  button:hover { background:var(--brand-d); }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  button.ghost { background:#fff; color:var(--brand); border:1px solid var(--brand); padding:8px 14px; font-size:14px; }
+  button.sm { padding:7px 12px; font-size:13px; }
+  .hint { color:var(--muted); font-size:12px; margin-top:8px; }
+  .field { display:flex; flex-direction:column; gap:3px; }
+  .field small { color:var(--muted); font-size:11px; }
+  .toolbar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:12px; }
+  .toolbar .spacer { flex:1; }
+  .count-badge { background:#ebf4ff; color:var(--brand-d); padding:4px 10px; border-radius:20px;
+                 font-size:13px; font-weight:600; }
+  .paper { border:1px solid var(--line); border-radius:9px; padding:14px; margin-bottom:10px;
+           display:flex; gap:12px; transition:.15s; }
+  .paper:hover { border-color:var(--brand); background:#fafcff; }
+  .paper.checked { border-color:var(--brand); background:#f0f7ff; }
+  .paper input[type=checkbox] { width:20px; height:20px; margin-top:3px; flex-shrink:0; cursor:pointer; }
+  .paper .body { flex:1; min-width:0; }
+  .paper .title { font-size:15px; font-weight:600; line-height:1.45; }
+  .paper .title a { color:#1a202c; text-decoration:none; }
+  .paper .title a:hover { color:var(--brand); text-decoration:underline; }
+  .meta { color:var(--muted); font-size:12.5px; margin:5px 0; }
+  .tag { display:inline-block; background:#edf2f7; color:#4a5568; border-radius:5px;
+         padding:1px 7px; font-size:11px; margin-right:6px; }
+  .tag.year { background:#c6f6d5; color:#22543d; }
+  .tag.if { background:#feebc8; color:#7b341e; font-weight:600; }
+  .tag.if0 { background:#edf2f7; color:#a0aec0; }
+  .abs { font-size:13px; color:#2d3748; line-height:1.6; margin-top:6px;
+         max-height:66px; overflow:hidden; }
+  .abs.open { max-height:none; }
+  .abs-zh { font-size:13px; color:#1a365d; line-height:1.7; margin-top:6px;
+            background:#f0f7ff; border-left:3px solid var(--brand); padding:7px 10px; border-radius:0 6px 6px 0; }
+  .row-actions { margin-top:5px; display:flex; gap:14px; }
+  .link-btn { color:var(--brand); font-size:12px; cursor:pointer; }
+  .link-btn:hover { text-decoration:underline; }
+  #status { font-size:14px; color:var(--muted); padding:8px 0; }
+  .empty { text-align:center; color:var(--muted); padding:40px 0; }
+  .spinner { display:inline-block; width:15px; height:15px; border:2px solid #cbd5e0;
+             border-top-color:var(--brand); border-radius:50%; animation:spin .7s linear infinite;
+             vertical-align:-3px; margin-right:6px; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  .toast { position:fixed; top:20px; left:50%; transform:translateX(-50%); z-index:99;
+           padding:12px 22px; border-radius:8px; color:#fff; font-size:14px; box-shadow:0 4px 12px rgba(0,0,0,.2);
+           opacity:0; pointer-events:none; transition:.25s; max-width:90%; }
+  .toast.show { opacity:1; top:30px; }
+  .toast.ok { background:#38a169; } .toast.err { background:#e53e3e; }
+  details.cfg summary { cursor:pointer; color:var(--muted); font-size:12.5px; padding:4px 0; }
+  details.cfg .grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px; }
+  details.cfg input { width:100%; }
+  details.cfg .full { grid-column:1 / -1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>📚 文献检索 · 影响力筛选 · LLM翻译 · 一键推送企微</h1>
+  <p>关键词 → 抓取 <span id="yr">今年</span>文献 → 按影响力指数筛选 → LLM 翻译摘要 → 勾选推送企微群</p>
+</header>
+
+<div class="wrap">
+  <div class="card">
+    <div class="search-row">
+      <input type="text" id="kw" placeholder="关键词，如：GLP-1 obesity / 肺癌 免疫治疗 / CRISPR" autofocus>
+      <div class="field">
+        <input type="number" id="limit" value="40" min="10" max="100" title="最多抓取条数">
+        <small>抓取上限</small>
+      </div>
+      <div class="field">
+        <input type="number" id="minif" value="0" min="0" step="0.5" title="最低影响力指数">
+        <small>最低影响力指数</small>
+      </div>
+      <button id="searchBtn" onclick="doSearch()">🔍 检索</button>
+    </div>
+    <div style="margin-top:10px">
+      <label class="inline"><input type="checkbox" id="incUnknown" checked> 影响力指数设为 &gt;0 时，仍保留「未知影响力」的期刊</label>
+    </div>
+    <div class="hint">数据源：Europe PMC（PubMed/预印本）。默认只保留今年文献。<b>影响力指数</b>=OpenAlex 近2年篇均被引（免费、规避 Clarivate 版权，<u>非</u>官方影响因子，仅近似排序）。</div>
+    <details class="cfg" style="margin-top:10px">
+      <summary>⚙️ 接口配置（企微 webhook / LLM 翻译 API，留空则用 config.json）</summary>
+      <div class="grid">
+        <input type="text" id="webhook" class="full" placeholder="企微群机器人 webhook：https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...">
+        <input type="text" id="llmBase" placeholder="LLM base_url（如 https://api.openai.com/v1）">
+        <input type="text" id="llmModel" placeholder="模型名（如 gpt-4o-mini / deepseek-chat）">
+        <input type="password" id="llmKey" class="full" placeholder="LLM API Key（sk-...）">
+      </div>
+    </details>
+  </div>
+
+  <div id="status"></div>
+
+  <div class="card" id="resultCard" style="display:none">
+    <div class="toolbar">
+      <span class="count-badge" id="countBadge">0 篇</span>
+      <button class="ghost" onclick="selectAll(true)">全选</button>
+      <button class="ghost" onclick="selectAll(false)">清空</button>
+      <button class="ghost" id="trAllBtn" onclick="translateAll()">🌐 翻译全部摘要</button>
+      <span class="spacer"></span>
+      <span id="selInfo" class="hint" style="margin:0"></span>
+      <button id="pushBtn" onclick="doPush()" disabled>📤 推送勾选到企微群</button>
+    </div>
+    <div id="list"></div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+let PAPERS = [];
+let LLM_READY = false;
+
+async function boot() {
+  try {
+    const c = await (await fetch('/api/config')).json();
+    if (c.year) document.getElementById('yr').textContent = c.year + ' 年';
+    LLM_READY = !!c.has_llm;
+    if (c.llm_model) document.getElementById('llmModel').placeholder = '模型名（config: ' + c.llm_model + '）';
+  } catch (e) {}
+}
+boot();
+
+function toast(msg, ok=true) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.className = 'toast show ' + (ok ? 'ok' : 'err');
+  setTimeout(() => t.className = 'toast', 3400);
+}
+function esc(s){return (s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+function llmOverrides(){return {base_url:document.getElementById('llmBase').value.trim(),
+  api_key:document.getElementById('llmKey').value.trim(),
+  model:document.getElementById('llmModel').value.trim()};}
+
+async function doSearch() {
+  const kw = document.getElementById('kw').value.trim();
+  if (!kw) { toast('请输入关键词', false); return; }
+  const limit = parseInt(document.getElementById('limit').value) || 40;
+  const minif = parseFloat(document.getElementById('minif').value) || 0;
+  const btn = document.getElementById('searchBtn');
+  btn.disabled = true;
+  document.getElementById('status').innerHTML = '<span class="spinner"></span>正在检索、查影响力指数并筛选…';
+  document.getElementById('resultCard').style.display = 'none';
+  try {
+    const res = await fetch('/api/search', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ keyword:kw, limit, min_impact:minif,
+        include_unknown_if: document.getElementById('incUnknown').checked })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '检索失败');
+    PAPERS = data.items || [];
+    let msg = `关键词「${esc(kw)}」→ ${data.year} 年文献 <b>${data.count}</b> 篇`;
+    if (minif > 0) msg += `（影响力指数 ≥ ${minif}，原始 ${data.total} 篇）`;
+    document.getElementById('status').innerHTML = msg;
+    render();
+  } catch (e) {
+    document.getElementById('status').textContent = '';
+    toast('检索出错：' + e.message, false);
+  } finally { btn.disabled = false; }
+}
+
+function ifTag(v){
+  if (v === null || v === undefined) return '<span class="tag if0">影响力未知</span>';
+  return `<span class="tag if">影响力 ${v}</span>`;
+}
+
+function render() {
+  const card = document.getElementById('resultCard');
+  const list = document.getElementById('list');
+  card.style.display = 'block';
+  if (!PAPERS.length) {
+    list.innerHTML = '<div class="empty">今年暂无符合条件的文献，换个关键词、降低影响力阈值或放宽范围试试。</div>';
+    document.getElementById('countBadge').textContent = '0 篇';
+    updateSel(); return;
+  }
+  document.getElementById('countBadge').textContent = PAPERS.length + ' 篇';
+  list.innerHTML = PAPERS.map((p, i) => {
+    const titleHtml = p.url
+      ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.title)}</a>` : esc(p.title);
+    const tags = `<span class="tag year">${esc(p.year)}</span>${ifTag(p.journal_impact)}`
+      + (p.design ? `<span class="tag">${esc(p.design)}</span>` : '')
+      + (p.cites ? `<span class="tag">被引 ${p.cites}</span>` : '');
+    const abs = p.abstract
+      ? `<div class="abs" id="abs${i}">${esc(p.abstract)}</div>
+         <div class="row-actions">
+           <span class="link-btn" onclick="toggleAbs(${i})">展开/收起</span>
+           <span class="link-btn" id="tr${i}" onclick="translateOne(${i})">🌐 翻译此摘要</span>
+         </div>
+         <div class="abs-zh" id="zh${i}" style="display:${p.abstract_zh?'block':'none'}">${esc(p.abstract_zh||'')}</div>`
+      : '<div class="meta">（无摘要）</div>';
+    return `<div class="paper" id="paper${i}">
+      <input type="checkbox" data-i="${i}" onchange="onCheck(${i})">
+      <div class="body">
+        <div class="title">${titleHtml}</div>
+        <div class="meta">${tags}${esc(p.authors)}</div>
+        <div class="meta">${esc(p.journal)}</div>
+        ${abs}
+      </div></div>`;
+  }).join('');
+  updateSel();
+}
+
+function toggleAbs(i){ document.getElementById('abs'+i).classList.toggle('open'); }
+function onCheck(i){
+  document.getElementById('paper'+i).classList.toggle('checked',
+    document.querySelector(`input[data-i="${i}"]`).checked);
+  updateSel();
+}
+function selectAll(v){
+  document.querySelectorAll('#list input[type=checkbox]').forEach(cb=>{
+    cb.checked=v; document.getElementById('paper'+cb.dataset.i).classList.toggle('checked',v);
+  });
+  updateSel();
+}
+function selected(){
+  return [...document.querySelectorAll('#list input[type=checkbox]:checked')].map(cb=>PAPERS[cb.dataset.i]);
+}
+function updateSel(){
+  const n = selected().length;
+  document.getElementById('selInfo').textContent = n ? `已选 ${n} 篇` : '';
+  document.getElementById('pushBtn').disabled = n===0;
+}
+
+async function callTranslate(items){
+  const o = llmOverrides();
+  const res = await fetch('/api/translate', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ items, ...o })
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || '翻译失败');
+  return data.translations || {};
+}
+function applyZh(map){
+  PAPERS.forEach((p,i)=>{
+    if (map[p.id]) {
+      p.abstract_zh = map[p.id];
+      const el = document.getElementById('zh'+i);
+      if (el){ el.textContent = map[p.id]; el.style.display='block'; }
+    }
+  });
+}
+
+async function translateOne(i){
+  if (!LLM_READY && !llmOverrides().api_key){ toast('未配置 LLM API Key（config.json 或页面填写）', false); return; }
+  const p = PAPERS[i];
+  if (!p.abstract){ return; }
+  const el = document.getElementById('tr'+i); const old = el.textContent;
+  el.textContent = '翻译中…';
+  try { applyZh(await callTranslate([{id:p.id, text:p.abstract}])); }
+  catch(e){ toast(e.message, false); }
+  finally { el.textContent = old; }
+}
+
+async function translateAll(){
+  if (!LLM_READY && !llmOverrides().api_key){ toast('未配置 LLM API Key（config.json 或页面填写）', false); return; }
+  const items = PAPERS.filter(p=>p.abstract && !p.abstract_zh).map(p=>({id:p.id, text:p.abstract}));
+  if (!items.length){ toast('没有需要翻译的摘要'); return; }
+  const btn = document.getElementById('trAllBtn'); const old = btn.textContent;
+  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>翻译中…';
+  try { applyZh(await callTranslate(items)); toast(`已翻译 ${items.length} 篇摘要`); }
+  catch(e){ toast('翻译失败：' + e.message, false); }
+  finally { btn.disabled = false; btn.textContent = old; }
+}
+
+async function doPush(){
+  const items = selected();
+  if (!items.length){ toast('请先勾选文献', false); return; }
+  const btn = document.getElementById('pushBtn'); const old = btn.textContent;
+  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>推送中…';
+  try {
+    const res = await fetch('/api/push', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ items, keyword:document.getElementById('kw').value.trim(),
+        webhook:document.getElementById('webhook').value.trim() })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '推送失败');
+    toast(`✅ 已推送 ${data.count} 篇到企微群（${data.chunks} 条消息）`);
+  } catch(e){ toast('推送失败：' + e.message, false); }
+  finally { btn.disabled = false; btn.textContent = old; updateSel(); }
+}
+
+document.getElementById('kw').addEventListener('keydown', e=>{ if(e.key==='Enter') doSearch(); });
+</script>
+</body>
+</html>

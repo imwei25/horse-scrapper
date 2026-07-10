@@ -1,0 +1,12 @@
+{
+  "_说明": "复制本文件为 config.json 后填写。config.json 含密钥，勿外发/上传。",
+  "wecom_webhook": "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=在这里填你的群机器人KEY",
+
+  "llm": {
+    "_说明": "用于翻译摘要的 OpenAI 格式接口。base_url 到 /v1 即可；兼容 DeepSeek/OpenAI/本地 vLLM 等。mailto 选填(进 OpenAlex polite pool，查影响力更稳)。",
+    "base_url": "https://api.openai.com/v1",
+    "api_key": "在这里填你的API_KEY",
+    "model": "gpt-4o-mini",
+    "mailto": ""
+  }
+}
