@@ -284,7 +284,7 @@ def translate_items(items, base_url, api_key, model, workers=5):
             return it.get("id"), dict(empty)
         try:
             return it.get("id"), _parse_tc(
-                _llm_chat(base_url, api_key, model, txt, system=_TC_SYS))
+                _llm_chat(base_url, api_key, model, txt, system=_TC_SYS, timeout=120))
         except Exception as e:
             errors.append(str(e))
             return it.get("id"), dict(empty)

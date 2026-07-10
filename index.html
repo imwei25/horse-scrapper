@@ -124,7 +124,8 @@
       <span class="count-badge" id="countBadge">0 篇</span>
       <button class="ghost" onclick="selectAll(true)">全选</button>
       <button class="ghost" onclick="selectAll(false)">清空</button>
-      <button class="ghost" id="trAllBtn" onclick="translateAll()">🌐 翻译全部摘要</button>
+      <button class="ghost" id="trRetryBtn" onclick="queueUntranslated()">🔁 重试未翻译</button>
+      <span id="trStatus" class="hint" style="margin:0"></span>
       <span class="spacer"></span>
       <span id="selInfo" class="hint" style="margin:0"></span>
       <button id="pushBtn" onclick="doPush()" disabled>📤 推送勾选到企微群</button>
@@ -164,7 +165,7 @@ function llmOverrides(){return {base_url:document.getElementById('llmBase').valu
 async function doSearch() {
   const kw = document.getElementById('kw').value.trim();
   if (!kw) { toast('请输入关键词', false); return; }
-  const limit = parseInt(document.getElementById('limit').value) || 40;
+  const limit = parseInt(document.getElementById('limit').value) || 20;
   const minif = parseFloat(document.getElementById('minif').value) || 0;
   const btn = document.getElementById('searchBtn');
   btn.disabled = true;
@@ -183,6 +184,7 @@ async function doSearch() {
     if (minif > 0) msg += `（影响力因子 ≥ ${minif}，原始 ${data.total} 篇）`;
     document.getElementById('status').innerHTML = msg;
     render();
+    initTranslation();   // 检索后自动从上往下并行翻译
   } catch (e) {
     document.getElementById('status').textContent = '';
     toast('检索出错：' + e.message, false);
@@ -233,8 +235,12 @@ function render() {
 
 function toggleAbs(i){ document.getElementById('abs'+i).classList.toggle('open'); }
 function onCheck(i){
-  document.getElementById('paper'+i).classList.toggle('checked',
-    document.querySelector(`input[data-i="${i}"]`).checked);
+  const cb = document.querySelector(`input[data-i="${i}"]`);
+  document.getElementById('paper'+i).classList.toggle('checked', cb.checked);
+  if (cb.checked){
+    const p = PAPERS[i];   // 勾选未翻译的 → 插队到最前（勾选优先级 > 顺序优先级）
+    if (p && p.abstract && !p.abstract_zh && TRQ.indexOf(p.id) >= 0) prioritize(p.id);
+  }
   updateSel();
 }
 function selectAll(v){
@@ -286,15 +292,80 @@ async function translateOne(i){
   finally { el.textContent = old; }
 }
 
-async function translateAll(){
-  if (!LLM_READY && !llmOverrides().api_key){ toast('未配置 LLM API Key（config.json 或页面填写）', false); return; }
-  const items = PAPERS.filter(p=>p.abstract && !p.abstract_zh).map(p=>({id:p.id, text:p.abstract}));
-  if (!items.length){ toast('没有需要翻译的摘要'); return; }
-  const btn = document.getElementById('trAllBtn'); const old = btn.textContent;
-  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>翻译中…';
-  try { applyZh(await callTranslate(items)); toast(`已翻译 ${items.length} 篇摘要`); }
-  catch(e){ toast('翻译失败：' + e.message, false); }
-  finally { btn.disabled = false; btn.textContent = old; }
+// ---------- 自动翻译队列：检索后并行从上往下翻，勾选的插队优先 ----------
+let TRQ = [];            // 待翻译 id 队列（有序：影响力从大到小；勾选的会被提前）
+let TRIN = new Set();    // 正在翻译中的 id
+let TRRES = {};          // id -> resolve（该篇翻译完成/失败时调用，供 doPush 等待）
+let TRPROM = {};         // id -> Promise
+let TRWORKERS = 0;
+let trErrShown = false;
+const TR_CONC = 4;
+
+function llmConfigured(){ return LLM_READY || !!llmOverrides().api_key; }
+function setTrStatus(txt, color){
+  const el = document.getElementById('trStatus');
+  if (el){ el.textContent = txt || ''; if (color) el.style.color = color; }
+}
+function trProgress(){
+  const need = PAPERS.filter(p=>p.abstract).length;
+  const done = PAPERS.filter(p=>p.abstract_zh).length;
+  if (!need){ setTrStatus(''); return; }
+  setTrStatus(done<need ? `🌐 翻译中 ${done}/${need}` : `✅ 已翻译 ${done}/${need}`, '#2f7d54');
+}
+
+function initTranslation(){
+  TRQ = []; TRIN = new Set(); TRRES = {}; TRPROM = {}; TRWORKERS = 0; trErrShown = false;
+  if (!llmConfigured()){
+    setTrStatus('未配置 LLM，跳过自动翻译（推送将只含摘要原文）', '#a0783c'); return;
+  }
+  PAPERS.forEach(p=>{
+    if (p.abstract && !p.abstract_zh){
+      TRQ.push(p.id);
+      TRPROM[p.id] = new Promise(res=>{ TRRES[p.id]=res; });
+    } else {
+      TRPROM[p.id] = Promise.resolve();
+    }
+  });
+  trProgress();
+  for (let k=0; k<Math.min(TR_CONC, TRQ.length); k++) startTrWorker();
+}
+
+async function startTrWorker(){
+  TRWORKERS++;
+  while (TRQ.length){
+    const id = TRQ.shift();
+    const p = PAPERS.find(x=>x.id===id);
+    TRIN.add(id);
+    try { if (p && p.abstract && !p.abstract_zh) applyZh(await callTranslate([{id, text:p.abstract}])); }
+    catch(e){ if (!trErrShown){ trErrShown=true; toast('自动翻译出错：'+e.message+'（可点🔁重试）', false); } }
+    TRIN.delete(id);
+    if (TRRES[id]){ TRRES[id](); TRRES[id]=null; }
+    trProgress();
+  }
+  TRWORKERS--;
+}
+
+function prioritize(id){
+  const k = TRQ.indexOf(id);
+  if (k > 0){ TRQ.splice(k,1); TRQ.unshift(id); }
+  if (TRQ.length && TRWORKERS < TR_CONC) startTrWorker();
+}
+
+function queueUntranslated(){
+  if (!llmConfigured()){ toast('未配置 LLM API Key（config.json 或页面填写）', false); return; }
+  let added = 0;
+  trErrShown = false;
+  PAPERS.forEach(p=>{
+    if (p.abstract && !p.abstract_zh && !TRIN.has(p.id) && TRQ.indexOf(p.id)<0){
+      TRQ.push(p.id);
+      TRPROM[p.id] = new Promise(res=>{ TRRES[p.id]=res; });
+      added++;
+    }
+  });
+  if (!added){ toast('没有需要翻译的了'); return; }
+  trProgress();
+  for (let k=0; k<Math.min(TR_CONC, added); k++) startTrWorker();
+  toast(`重新排入 ${added} 篇翻译`);
 }
 
 async function testLlm(){
@@ -324,8 +395,22 @@ async function doPush(){
   const items = selected();
   if (!items.length){ toast('请先勾选文献', false); return; }
   const btn = document.getElementById('pushBtn'); const old = btn.textContent;
-  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>推送中…';
+  btn.disabled = true;
   try {
+    // 推送前：确保所选每篇都翻译完（未翻的插队到最前，失败的重新排入），再发送
+    if (llmConfigured()){
+      items.forEach(p=>{
+        if (!(p.abstract && !p.abstract_zh)) return;
+        if (TRIN.has(p.id) || TRQ.indexOf(p.id) >= 0){ prioritize(p.id); }
+        else { TRPROM[p.id] = new Promise(res=>{ TRRES[p.id]=res; }); TRQ.unshift(p.id);
+               if (TRWORKERS < TR_CONC) startTrWorker(); }
+      });
+      if (items.some(p=>p.abstract && !p.abstract_zh)){
+        btn.innerHTML = '<span class="spinner"></span>等所选翻译完成…';
+        await Promise.all(items.map(p=>TRPROM[p.id]).filter(Boolean));
+      }
+    }
+    btn.innerHTML = '<span class="spinner"></span>推送中…';
     const res = await fetch('/api/push', {
       method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({ items, keyword:document.getElementById('kw').value.trim(),
