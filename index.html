@@ -56,6 +56,8 @@
   .abs.open { max-height:none; }
   .abs-zh { font-size:13.5px; color:#22543d; line-height:1.7; margin-top:6px;
             background:#eef8f2; border-left:3px solid var(--brand-ink); padding:7px 10px; border-radius:0 6px 6px 0; }
+  .abs-cc { font-size:13.5px; color:#7b341e; line-height:1.6; margin-top:6px; font-weight:600;
+            background:#fff7ed; border-left:3px solid #dd8a3c; padding:7px 10px; border-radius:0 6px 6px 0; }
   .row-actions { margin-top:5px; display:flex; gap:14px; }
   .link-btn { color:var(--brand-ink); font-size:12px; cursor:pointer; }
   .link-btn:hover { text-decoration:underline; }
@@ -79,7 +81,7 @@
 <body>
 <header>
   <img class="logo" src="data:image/png;base64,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" alt="Tellgen">
-  <h1>Tellgen LitPusher</h1>
+  <h1>Niuma LitPusher</h1>
   <p>📚 文献检索 · 影响力筛选 · LLM翻译 · 一键推送企微</p>
 </header>
 
@@ -107,6 +109,10 @@
         <input type="text" id="llmBase" placeholder="LLM base_url（如 https://api.openai.com/v1）">
         <input type="text" id="llmModel" placeholder="模型名（如 gpt-4o-mini / deepseek-chat）">
         <input type="password" id="llmKey" class="full" placeholder="LLM API Key（sk-...）">
+      </div>
+      <div style="margin-top:8px">
+        <button class="ghost sm" id="testLlmBtn" onclick="testLlm()">🔌 测试 LLM 连通</button>
+        <span id="llmTestInfo" class="hint" style="margin:0 0 0 8px"></span>
       </div>
     </details>
   </div>
@@ -210,7 +216,8 @@ function render() {
            <span class="link-btn" onclick="toggleAbs(${i})">展开/收起</span>
            <span class="link-btn" id="tr${i}" onclick="translateOne(${i})">🌐 翻译此摘要</span>
          </div>
-         <div class="abs-zh" id="zh${i}" style="display:${p.abstract_zh?'block':'none'}">${esc(p.abstract_zh||'')}</div>`
+         <div class="abs-zh" id="zh${i}" style="display:${p.abstract_zh?'block':'none'}">${esc(p.abstract_zh||'')}</div>
+         <div class="abs-cc" id="cc${i}" style="display:${p.abstract_conclusion?'block':'none'}">${p.abstract_conclusion?('💡 核心结论：'+esc(p.abstract_conclusion)):''}</div>`
       : '<div class="meta">（无摘要）</div>';
     return `<div class="paper" id="paper${i}">
       <input type="checkbox" data-i="${i}" onchange="onCheck(${i})">
@@ -257,11 +264,14 @@ async function callTranslate(items){
 }
 function applyZh(map){
   PAPERS.forEach((p,i)=>{
-    if (map[p.id]) {
-      p.abstract_zh = map[p.id];
-      const el = document.getElementById('zh'+i);
-      if (el){ el.textContent = map[p.id]; el.style.display='block'; }
-    }
+    const r = map[p.id];
+    if (!r) return;
+    p.abstract_zh = r.translation || '';
+    p.abstract_conclusion = r.conclusion || '';
+    const el = document.getElementById('zh'+i);
+    if (el && p.abstract_zh){ el.textContent = p.abstract_zh; el.style.display='block'; }
+    const ce = document.getElementById('cc'+i);
+    if (ce && p.abstract_conclusion){ ce.textContent = '💡 核心结论：'+p.abstract_conclusion; ce.style.display='block'; }
   });
 }
 
@@ -285,6 +295,29 @@ async function translateAll(){
   try { applyZh(await callTranslate(items)); toast(`已翻译 ${items.length} 篇摘要`); }
   catch(e){ toast('翻译失败：' + e.message, false); }
   finally { btn.disabled = false; btn.textContent = old; }
+}
+
+async function testLlm(){
+  const btn = document.getElementById('testLlmBtn');
+  const info = document.getElementById('llmTestInfo');
+  const old = btn.textContent;
+  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>测试中…';
+  info.textContent = '';
+  try {
+    const res = await fetch('/api/test_llm', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify(llmOverrides())
+    });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.error || '连接失败');
+    info.style.color = '#2f7d54';
+    info.textContent = `✅ 连通（模型 ${d.model||''}，回复「${d.reply||'ok'}」）`;
+    toast('✅ LLM 连通正常');
+  } catch(e) {
+    info.style.color = '#c53030';
+    info.textContent = '❌ ' + e.message;
+    toast('LLM 连接失败：' + e.message, false);
+  } finally { btn.disabled = false; btn.textContent = old; }
 }
 
 async function doPush(){

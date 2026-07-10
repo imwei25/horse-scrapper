@@ -114,6 +114,16 @@ class Handler(BaseHTTPRequestHandler):
                 model = (body.get("model") or llm.get("model") or "").strip()
                 out = lit.translate_items(items, base, key, model)
                 self._send(200, {"ok": True, "translations": out})
+            elif self.path == "/api/test_llm":
+                body = self._read_json()
+                cfg = load_config()
+                llm = cfg.get("llm", {}) or {}
+                base = (body.get("base_url") or llm.get("base_url") or "").strip()
+                key = (body.get("api_key") or llm.get("api_key") or "").strip()
+                model = (body.get("model") or llm.get("model") or "").strip()
+                reply = lit.test_llm(base, key, model)
+                self._send(200, {"ok": True, "model": model or "gpt-4o-mini",
+                                 "reply": reply})
             else:
                 self._send(404, {"error": "not found"})
         except Exception as e:

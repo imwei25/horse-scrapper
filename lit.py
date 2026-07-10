@@ -117,7 +117,8 @@ def search(query, limit=40, since=None):
                 "pmid": rec.get("pmid", "") or "",
                 "cites": rec.get("citedByCount", 0) or 0,
                 "abstract": abstract,
-                "abstract_zh": "",        # 由 translate 回填
+                "abstract_zh": "",        # 由 translate 回填（中文翻译）
+                "abstract_conclusion": "",  # 由 translate 回填（一句话核心结论）
                 "url": (f"https://doi.org/{doi}" if doi
                         else (f"https://europepmc.org/article/MED/{rec.get('pmid')}"
                               if rec.get("pmid") else "")),
@@ -206,19 +207,34 @@ def filter_by_impact(papers, min_impact=0.0, include_unknown=False):
     return out
 
 
-# ---------- LLM 翻译（OpenAI 格式 API，key/base/model 可配置）----------
-def _llm_chat(base_url, api_key, model, text, timeout=60):
+# ---------- LLM 翻译 + 核心结论（OpenAI 格式 API，key/base/model 可配置）----------
+_TC_SYS = (
+    "你是专业医学/科研文献助手。用户给你一段英文摘要，请完成两件事：\n"
+    "1) 把摘要准确、通顺地翻译成简体中文，保留专业术语；\n"
+    "2) 提炼一句话核心结论（中文，点明这项研究的主要发现或意义，简短有力）。\n"
+    "严格按下面两行格式输出，不要输出任何多余内容、解释或引号：\n"
+    "翻译：<中文翻译>\n核心结论：<一句话核心结论>"
+)
+
+
+def _llm_chat(base_url, api_key, model, text, system="", timeout=60):
     base = (base_url or "").strip().rstrip("/")
     if not base:
         base = "https://api.openai.com/v1"
     url = base if base.endswith("/chat/completions") else base + "/chat/completions"
+    # api_key / base_url 必须是 ASCII：占位符含中文会在 HTTP 头里报 latin-1 编码错误。
+    for label, val in (("API Key", api_key), ("base_url", base)):
+        try:
+            (val or "").encode("ascii")
+        except UnicodeEncodeError:
+            raise ValueError(
+                f"LLM {label} 含中文/非法字符（多半是没替换占位符）。"
+                "请在 config.json 的 llm 段或页面「⚙️ 接口配置」里填真实值。")
     payload = {
         "model": model or "gpt-4o-mini",
         "temperature": 0.2,
         "messages": [
-            {"role": "system", "content":
-             "你是专业医学/科研文献翻译。把用户给的英文摘要准确、通顺地翻译成简体中文，"
-             "保留专业术语，直接输出译文，不要加任何解释、前后缀或引号。"},
+            {"role": "system", "content": system or "你是专业翻译。"},
             {"role": "user", "content": text},
         ],
     }
@@ -232,27 +248,51 @@ def _llm_chat(base_url, api_key, model, text, timeout=60):
     return (d["choices"][0]["message"]["content"] or "").strip()
 
 
+def _parse_tc(content):
+    """把 LLM 输出解析成 {translation, conclusion}。容错：无标记时整段当译文。"""
+    s = (content or "").strip()
+    conclusion = ""
+    m = re.search(r"核心结论[:：]\s*(.+)$", s, re.S)
+    if m:
+        conclusion = m.group(1).strip()
+        s = s[:m.start()].strip()
+    m2 = re.search(r"翻译[:：]\s*(.+)$", s, re.S)
+    translation = m2.group(1).strip() if m2 else s
+    return {"translation": translation, "conclusion": conclusion}
+
+
+def test_llm(base_url, api_key, model):
+    """测 LLM 是否连通：发一条极短请求。连通返回模型回复片段，失败抛异常。"""
+    if not api_key:
+        raise ValueError("未配置 LLM API Key（config.json 的 llm.api_key 或页面填写）")
+    reply = _llm_chat(base_url, api_key, model, "ping",
+                      system="用户只是在测试连通，请只回复两个字：正常", timeout=20)
+    return (reply or "").strip()[:60]
+
+
 def translate_items(items, base_url, api_key, model, workers=5):
-    """items: [{id, text}]。并发翻译，返回 {id: 中文译文}。缺 key 抛错。"""
+    """items: [{id, text}]。并发翻译+提炼结论，返回 {id: {translation, conclusion}}。缺 key 抛错。"""
     if not api_key:
         raise ValueError("未配置 LLM API Key（config.json 的 llm.api_key 或页面填写）")
     from concurrent.futures import ThreadPoolExecutor
     result, errors = {}, []
+    empty = {"translation": "", "conclusion": ""}
 
     def one(it):
         txt = (it.get("text") or "").strip()
         if not txt:
-            return it.get("id"), ""
+            return it.get("id"), dict(empty)
         try:
-            return it.get("id"), _llm_chat(base_url, api_key, model, txt)
+            return it.get("id"), _parse_tc(
+                _llm_chat(base_url, api_key, model, txt, system=_TC_SYS))
         except Exception as e:
             errors.append(str(e))
-            return it.get("id"), ""
+            return it.get("id"), dict(empty)
 
     with ThreadPoolExecutor(max_workers=max(1, min(workers, 8))) as ex:
-        for pid, zh in ex.map(one, items):
-            result[pid] = zh
-    if errors and not any(result.values()):
+        for pid, obj in ex.map(one, items):
+            result[pid] = obj
+    if errors and not any(v.get("translation") for v in result.values()):
         raise RuntimeError("翻译失败：" + errors[0])
     return result
 
@@ -274,40 +314,71 @@ def post_markdown(webhook, markdown):
     return True
 
 
+def _clip(s, n):
+    s = strip_html(s or "").strip()
+    return s if len(s) <= n else s[:n].rstrip() + "…"
+
+
 def build_markdown(items, keyword=""):
-    """把勾选的文献列成企微 markdown 正文。"""
+    """把勾选的文献列成美化后的企微 markdown 正文。
+    每篇含：标题、期刊/年份/IF、作者、摘要、翻译、核心结论；顶部含关键词。"""
     today = datetime.date.today()
-    head = (f"# 📚 文献推送 · 共 {len(items)} 篇\n"
-            + (f"<font color=\"comment\">关键词：{keyword} · {today}</font>\n"
-               if keyword else f"<font color=\"comment\">{today}</font>\n"))
+    head_lines = ["# 📚 Niuma LitPusher · 文献推送"]
+    if keyword:
+        head_lines.append(
+            f"> 🔑 关键词：<font color=\"warning\">{keyword}</font>"
+            f"　｜　共 <font color=\"info\">{len(items)}</font> 篇　｜　{today}")
+    else:
+        head_lines.append(f"> 共 <font color=\"info\">{len(items)}</font> 篇　｜　{today}")
+    head = "\n".join(head_lines) + "\n"
+
     blocks = []
     for i, it in enumerate(items, 1):
         title = it.get("title") or "(无标题)"
         url = it.get("url") or ""
         title_md = f"[{title}]({url})" if url else title
-        au = it.get("authors") or ""
-        au = (au[:80] + "…") if len(au) > 80 else au
         imp = it.get("journal_impact")
-        imp_s = f"影响力{imp}" if imp is not None else ""
-        meta = " ｜ ".join(x for x in (
+        imp_s = f"IF {imp}" if imp is not None else ""
+        meta = " · ".join(x for x in (
             it.get("journal"), str(it.get("year") or ""),
             imp_s, it.get("design")) if x)
-        # 优先用中文译文（有就用译文），否则原文摘要
-        abstract = strip_html(it.get("abstract_zh") or it.get("abstract") or "")
-        if len(abstract) > 300:
-            abstract = abstract[:300].rstrip() + "…"
-        line = (f"**{i}. {title_md}**\n"
-                + (f"> <font color=\"comment\">{au}</font>\n" if au else "")
-                + (f"> <font color=\"info\">{meta}</font>\n" if meta else "")
-                + (f"> {abstract}" if abstract else "> （无摘要）"))
-        blocks.append(line)
+        au = _clip(it.get("authors") or "", 70)
+        en = _clip(it.get("abstract") or "", 180)
+        zh = _clip(it.get("abstract_zh") or "", 220)
+        concl = _clip(it.get("abstract_conclusion") or "", 160)
+
+        lines = [f"**{i}. {title_md}**"]
+        if meta:
+            lines.append(f"> <font color=\"info\">{meta}</font>")
+        if au:
+            lines.append(f"> <font color=\"comment\">👤 {au}</font>")
+        if en:
+            lines.append(f"> 📄 **摘要**：{en}")
+        if zh:
+            lines.append(f"> 🌐 **翻译**：{zh}")
+        if concl:
+            lines.append(f"> 💡 **核心结论**：<font color=\"warning\">{concl}</font>")
+        if not en and not zh:
+            lines.append("> <font color=\"comment\">（无摘要）</font>")
+        blocks.append("\n".join(lines))
     return head, blocks
 
 
 def push(webhook, items, keyword=""):
     """分片推送（企微 markdown 单条 ~4096 字节上限）。返回发送条数。"""
-    if not webhook or "key=" not in webhook.lower() and "webhook/send" not in webhook.lower():
-        raise ValueError("webhook 无效，请在 config.json 填写企业微信群机器人地址")
+    webhook = (webhook or "").strip()
+    if not webhook or ("webhook/send" not in webhook.lower()
+                       and "qyapi.weixin.qq.com" not in webhook.lower()):
+        raise ValueError("webhook 无效，请在 config.json 或页面填写企业微信群机器人地址")
+    # 真实 webhook 全是 ASCII；若含中文/非 ASCII，多半是占位符 KEY 没替换，
+    # 直接发会在 urllib 里报 'ascii' codec 错误，这里提前拦下给清晰提示。
+    try:
+        webhook.encode("ascii")
+    except UnicodeEncodeError:
+        raise ValueError(
+            "webhook 里含中文/非法字符（多半是没替换占位符 KEY）。请把 config.json 的 "
+            "wecom_webhook 改成真实群机器人地址：企业微信群→设置→群机器人→添加→复制 Webhook；"
+            "末尾 key= 后应是一串英文数字，不含中文。")
     head, blocks = build_markdown(items, keyword)
     buf, size, chunks = [head], len(head.encode("utf-8")), []
     for b in blocks:
