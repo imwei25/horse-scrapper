@@ -108,9 +108,12 @@ def _blank_record(key):
     }
 
 
-def _search_epmc(query, limit=40, since=None):
-    """检索 Europe PMC，since=年份则只取该年及以后。返回源内去重的列表。"""
+def _search_epmc(query, limit=40, since=None, issns=None):
+    """检索 Europe PMC，since=年份则只取该年及以后；issns 给定则只在这些期刊内检索。"""
     q = query.strip()
+    if issns:
+        clause = "(" + " OR ".join(f'ISSN:"{i}"' for i in issns) + ")"
+        q = f"({q}) AND {clause}"
     sd = _since_date(since)
     if sd:
         q += f" AND (FIRST_PDATE:[{sd} TO 3000-12-31])"
@@ -301,18 +304,46 @@ def _dedup_merge(papers):
     return result
 
 
-def search(query, limit=40, since=None):
+# 高影响力期刊白名单（ISSN），来自同目录 high_impact_journals.json，可自行增删。
+_HI_PATH = os.path.join(HERE, "high_impact_journals.json")
+_HI_ISSNS = None
+
+
+def hi_issns():
+    """返回白名单期刊的 ISSN 集合（大写）。文件缺失/损坏则返回空集。"""
+    global _HI_ISSNS
+    if _HI_ISSNS is None:
+        s = set()
+        try:
+            data = json.load(open(_HI_PATH, encoding="utf-8"))
+            for j in data.get("journals", []):
+                for i in j.get("issns", []):
+                    if i:
+                        s.add(str(i).strip().upper())
+        except Exception:
+            pass
+        _HI_ISSNS = s
+    return _HI_ISSNS
+
+
+def search(query, limit=40, since=None, email="", top_journals=False):
     """并查 Europe PMC + OpenAlex 两源，跨源去重合并后按 年份→被引 排序。
-    since=年份则只取该年及以后（配合 year 过滤实现"今年"）。任一源失败不影响另一源。"""
+    since=年份则只取该年及以后（配合 year 过滤实现"今年"）。任一源失败不影响另一源。
+    top_journals=True 时只在高影响力期刊白名单内检索（EPMC 按 ISSN 源头限定，
+    OpenAlex 结果按同一 ISSN 集本地过滤）。"""
+    issns = sorted(hi_issns()) if top_journals else None
     epmc, oa = [], []
     try:
-        epmc = _search_epmc(query, limit=limit, since=since)
+        epmc = _search_epmc(query, limit=limit, since=since, issns=issns)
     except Exception:
         epmc = []
     try:
-        oa = _search_openalex(query, limit=limit, since=since)
+        oa = _search_openalex(query, limit=limit, since=since, email=email)
     except Exception:
         oa = []
+    if issns:
+        wl = set(issns)
+        oa = [r for r in oa if (r.get("issn") or "").upper() in wl]
     merged = _dedup_merge(epmc + oa)
 
     def _int(v):
@@ -325,7 +356,7 @@ def search(query, limit=40, since=None):
 
 
 def search_recent(query, limit=20, days=None, email="", by_impact=True,
-                  pool_factor=3):
+                  pool_factor=3, top_journals=False):
     """按时间窗检索并排名。
 
     days>0 —— 只取最近 N 天（发表日 >= 今天-N 天），如 7 / 30 / 90；
@@ -349,11 +380,13 @@ def search_recent(query, limit=20, days=None, email="", by_impact=True,
         return [r for r in rows if r["year"] == year_filter] if year_filter else rows
 
     if not by_impact:
-        rows = _year_ok(search(query, limit=limit, since=since))
+        rows = _year_ok(search(query, limit=limit, since=since, email=email,
+                               top_journals=top_journals))
         rows.sort(key=lambda r: int(r.get("cites") or 0), reverse=True)
         return rows
     pool = max(limit, min(limit * max(1, pool_factor), 200))
-    rows = _year_ok(search(query, limit=pool, since=since))
+    rows = _year_ok(search(query, limit=pool, since=since, email=email,
+                           top_journals=top_journals))
     enrich_impact(rows, email=email)   # 就地回填 journal_impact
     rows.sort(key=lambda r: (
         r.get("journal_impact") if r.get("journal_impact") is not None else -1.0,
@@ -361,10 +394,12 @@ def search_recent(query, limit=20, days=None, email="", by_impact=True,
     return rows[:limit]
 
 
-def search_this_year(query, limit=20, email="", by_impact=True, pool_factor=3):
+def search_this_year(query, limit=20, email="", by_impact=True, pool_factor=3,
+                     top_journals=False):
     """筛选"今年"的文献并排名（= search_recent 的 days=None 特例）。"""
     return search_recent(query, limit=limit, days=None, email=email,
-                         by_impact=by_impact, pool_factor=pool_factor)
+                         by_impact=by_impact, pool_factor=pool_factor,
+                         top_journals=top_journals)
 
 
 # ---------- 期刊影响力富集（参考 main 分支 backend/app/impactfactor.py）----------

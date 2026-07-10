@@ -108,6 +108,9 @@
       </div>
       <button id="searchBtn" onclick="doSearch()">🔍 检索</button>
     </div>
+    <div style="margin-top:10px">
+      <label class="inline"><input type="checkbox" id="topJournals"> ⭐ 只搜高影响力期刊（限定 Nature / Cell / Lancet 等 65 本顶刊白名单，源头筛选）</label>
+    </div>
     <details class="cfg" style="margin-top:10px">
       <summary>⚙️ 接口配置（企微 webhook / LLM 翻译 API，留空则用 config.json）</summary>
       <div class="grid">
@@ -181,7 +184,8 @@ async function doSearch() {
   try {
     const res = await fetch('/api/search', {
       method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ keyword:kw, limit, min_impact:minif, days })
+      body: JSON.stringify({ keyword:kw, limit, min_impact:minif, days,
+        top_journals: document.getElementById('topJournals').checked })
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || '检索失败');
