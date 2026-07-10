@@ -80,15 +80,12 @@ class Handler(BaseHTTPRequestHandler):
                 except (TypeError, ValueError):
                     min_if = 0.0
                 include_unknown = bool(body.get("include_unknown_if", True))
-                rows = lit.search_this_year(kw, limit=limit)
-                total = len(rows)
                 cfg = load_config()
                 email = (cfg.get("llm", {}) or {}).get("mailto", "") or ""
-                lit.enrich_impact(rows, email=email)   # 回填 journal_impact
-                # 按影响力因子从大到小排序（未知的排最后，被引数作次级）
-                rows.sort(key=lambda r: (
-                    r.get("journal_impact") if r.get("journal_impact") is not None else -1.0,
-                    int(r.get("cites") or 0)), reverse=True)
+                # 影响力优先：search_this_year 内部已扩池抓取、富集 IF 并按
+                # 影响力因子→被引 排序，这里直接拿到高影响力优先的结果。
+                rows = lit.search_this_year(kw, limit=limit, email=email)
+                total = len(rows)
                 if min_if > 0:
                     rows = lit.filter_by_impact(rows, min_if, include_unknown)
                 self._send(200, {"year": datetime.date.today().year,

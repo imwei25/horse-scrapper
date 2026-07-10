@@ -1,5 +1,5 @@
 .venv/
 config.json
-server.log
+*.log
 __pycache__/
 *.pyc
