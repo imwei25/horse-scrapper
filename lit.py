@@ -137,11 +137,13 @@ def search(query, limit=40, since=None):
     return out
 
 
-def search_this_year(query, limit=40):
-    """按需求：筛选"今年"的文献。"""
+def search_this_year(query, limit=20):
+    """按需求：筛选"今年"的文献，并按被引数从高到低排名。"""
     year = datetime.date.today().year
     rows = search(query, limit=limit, since=year)
-    return [r for r in rows if r["year"] == str(year)]
+    rows = [r for r in rows if r["year"] == str(year)]
+    rows.sort(key=lambda r: int(r.get("cites") or 0), reverse=True)
+    return rows
 
 
 # ---------- 期刊影响力富集（参考 main 分支 backend/app/impactfactor.py）----------

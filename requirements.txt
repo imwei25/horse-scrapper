@@ -1,0 +1,2 @@
+# Tellgen LitPusher 仅使用 Python 标准库，无第三方依赖。
+# 保留此文件以便将来扩展：install 脚本会自动 pip install 其中的依赖（当前为空）。

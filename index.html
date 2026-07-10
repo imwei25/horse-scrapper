@@ -6,13 +6,14 @@
 <title>文献检索 · 一键推送企微</title>
 <style>
   * { box-sizing: border-box; }
-  :root { --brand:#2b6cb0; --brand-d:#234e7d; --bg:#f4f6f9; --line:#e2e8f0; --muted:#718096; }
-  body { margin:0; font-family:"Microsoft YaHei","微软雅黑",-apple-system,Arial,sans-serif;
-         background:var(--bg); color:#1a202c; }
-  header { background:linear-gradient(135deg,var(--brand),var(--brand-d)); color:#fff;
+  :root { --brand:#9ccfb4; --brand-d:#97c2aa; --brand-ink:#3f9b6b; --bg:#f6fbf8; --line:#ebf5ee; --muted:#6f8a7b; }
+  body { margin:0; font-size:15.5px; font-family:"Microsoft YaHei","微软雅黑",-apple-system,Arial,sans-serif;
+         background:var(--bg); color:#1a2b21; }
+  header { position:relative; background:linear-gradient(135deg,var(--brand),var(--brand-d)); color:#1f5638;
            padding:22px 28px; }
-  header h1 { margin:0; font-size:20px; }
-  header p { margin:6px 0 0; opacity:.85; font-size:13px; }
+  header h1 { margin:0; font-size:23px; }
+  header p { margin:7px 0 0; opacity:.92; font-size:14.5px; }
+  header .logo { position:absolute; top:16px; right:24px; height:44px; width:auto; }
   .wrap { max-width:980px; margin:0 auto; padding:22px 18px 60px; }
   .card { background:#fff; border:1px solid var(--line); border-radius:10px;
           padding:18px; margin-bottom:16px; box-shadow:0 1px 3px rgba(0,0,0,.04); }
@@ -23,45 +24,45 @@
   #limit, #minif { width:130px; }
   label.inline { font-size:13px; color:#4a5568; display:flex; align-items:center; gap:6px; }
   button { cursor:pointer; border:none; border-radius:8px; font-size:15px; padding:11px 20px;
-           background:var(--brand); color:#fff; font-weight:600; transition:.15s; }
-  button:hover { background:var(--brand-d); }
+           background:var(--brand); color:#1f5638; font-weight:700; transition:.15s; }
+  button:hover { background:#86bfa1; }
   button:disabled { opacity:.5; cursor:not-allowed; }
-  button.ghost { background:#fff; color:var(--brand); border:1px solid var(--brand); padding:8px 14px; font-size:14px; }
+  button.ghost { background:#fff; color:var(--brand-ink); border:1px solid var(--brand); padding:8px 14px; font-size:14px; }
   button.sm { padding:7px 12px; font-size:13px; }
   .hint { color:var(--muted); font-size:12px; margin-top:8px; }
   .field { display:flex; flex-direction:column; gap:3px; }
   .field small { color:var(--muted); font-size:11px; }
   .toolbar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:12px; }
   .toolbar .spacer { flex:1; }
-  .count-badge { background:#ebf4ff; color:var(--brand-d); padding:4px 10px; border-radius:20px;
-                 font-size:13px; font-weight:600; }
+  .count-badge { background:#e3f3ea; color:#2f7d54; padding:4px 10px; border-radius:20px;
+                 font-size:13.5px; font-weight:600; }
   .paper { border:1px solid var(--line); border-radius:9px; padding:14px; margin-bottom:10px;
            display:flex; gap:12px; transition:.15s; }
-  .paper:hover { border-color:var(--brand); background:#fafcff; }
-  .paper.checked { border-color:var(--brand); background:#f0f7ff; }
+  .paper:hover { border-color:var(--brand-ink); background:#f5fbf7; }
+  .paper.checked { border-color:var(--brand-ink); background:#eaf7f0; }
   .paper input[type=checkbox] { width:20px; height:20px; margin-top:3px; flex-shrink:0; cursor:pointer; }
   .paper .body { flex:1; min-width:0; }
-  .paper .title { font-size:15px; font-weight:600; line-height:1.45; }
-  .paper .title a { color:#1a202c; text-decoration:none; }
-  .paper .title a:hover { color:var(--brand); text-decoration:underline; }
-  .meta { color:var(--muted); font-size:12.5px; margin:5px 0; }
+  .paper .title { font-size:16px; font-weight:600; line-height:1.45; }
+  .paper .title a { color:#1a2b21; text-decoration:none; }
+  .paper .title a:hover { color:var(--brand-ink); text-decoration:underline; }
+  .meta { color:var(--muted); font-size:13px; margin:5px 0; }
   .tag { display:inline-block; background:#edf2f7; color:#4a5568; border-radius:5px;
          padding:1px 7px; font-size:11px; margin-right:6px; }
   .tag.year { background:#c6f6d5; color:#22543d; }
   .tag.if { background:#feebc8; color:#7b341e; font-weight:600; }
   .tag.if0 { background:#edf2f7; color:#a0aec0; }
-  .abs { font-size:13px; color:#2d3748; line-height:1.6; margin-top:6px;
+  .abs { font-size:13.5px; color:#2d3a30; line-height:1.6; margin-top:6px;
          max-height:66px; overflow:hidden; }
   .abs.open { max-height:none; }
-  .abs-zh { font-size:13px; color:#1a365d; line-height:1.7; margin-top:6px;
-            background:#f0f7ff; border-left:3px solid var(--brand); padding:7px 10px; border-radius:0 6px 6px 0; }
+  .abs-zh { font-size:13.5px; color:#22543d; line-height:1.7; margin-top:6px;
+            background:#eef8f2; border-left:3px solid var(--brand-ink); padding:7px 10px; border-radius:0 6px 6px 0; }
   .row-actions { margin-top:5px; display:flex; gap:14px; }
-  .link-btn { color:var(--brand); font-size:12px; cursor:pointer; }
+  .link-btn { color:var(--brand-ink); font-size:12px; cursor:pointer; }
   .link-btn:hover { text-decoration:underline; }
   #status { font-size:14px; color:var(--muted); padding:8px 0; }
   .empty { text-align:center; color:var(--muted); padding:40px 0; }
   .spinner { display:inline-block; width:15px; height:15px; border:2px solid #cbd5e0;
-             border-top-color:var(--brand); border-radius:50%; animation:spin .7s linear infinite;
+             border-top-color:var(--brand-ink); border-radius:50%; animation:spin .7s linear infinite;
              vertical-align:-3px; margin-right:6px; }
   @keyframes spin { to { transform:rotate(360deg); } }
   .toast { position:fixed; top:20px; left:50%; transform:translateX(-50%); z-index:99;
@@ -77,8 +78,9 @@
 </head>
 <body>
 <header>
-  <h1>📚 文献检索 · 影响力筛选 · LLM翻译 · 一键推送企微</h1>
-  <p>关键词 → 抓取 <span id="yr">今年</span>文献 → 按影响力指数筛选 → LLM 翻译摘要 → 勾选推送企微群</p>
+  <img class="logo" src="data:image/png;base64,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" alt="Tellgen">
+  <h1>Tellgen LitPusher</h1>
+  <p>📚 文献检索 · 影响力筛选 · LLM翻译 · 一键推送企微</p>
 </header>
 
 <div class="wrap">
@@ -86,19 +88,18 @@
     <div class="search-row">
       <input type="text" id="kw" placeholder="关键词，如：GLP-1 obesity / 肺癌 免疫治疗 / CRISPR" autofocus>
       <div class="field">
-        <input type="number" id="limit" value="40" min="10" max="100" title="最多抓取条数">
+        <input type="number" id="limit" value="20" min="10" max="100" title="最多抓取条数">
         <small>抓取上限</small>
       </div>
       <div class="field">
-        <input type="number" id="minif" value="0" min="0" step="0.5" title="最低影响力指数">
-        <small>最低影响力指数</small>
+        <input type="number" id="minif" value="0" min="0" step="0.5" title="最低影响力因子">
+        <small>最低影响力因子</small>
       </div>
       <button id="searchBtn" onclick="doSearch()">🔍 检索</button>
     </div>
     <div style="margin-top:10px">
-      <label class="inline"><input type="checkbox" id="incUnknown" checked> 影响力指数设为 &gt;0 时，仍保留「未知影响力」的期刊</label>
+      <label class="inline"><input type="checkbox" id="incUnknown" checked> 影响力因子设为 &gt;0 时，仍保留「未知影响力」的期刊</label>
     </div>
-    <div class="hint">数据源：Europe PMC（PubMed/预印本）。默认只保留今年文献。<b>影响力指数</b>=OpenAlex 近2年篇均被引（免费、规避 Clarivate 版权，<u>非</u>官方影响因子，仅近似排序）。</div>
     <details class="cfg" style="margin-top:10px">
       <summary>⚙️ 接口配置（企微 webhook / LLM 翻译 API，留空则用 config.json）</summary>
       <div class="grid">
@@ -135,7 +136,8 @@ let LLM_READY = false;
 async function boot() {
   try {
     const c = await (await fetch('/api/config')).json();
-    if (c.year) document.getElementById('yr').textContent = c.year + ' 年';
+    const yr = document.getElementById('yr');
+    if (yr && c.year) yr.textContent = c.year + ' 年';
     LLM_READY = !!c.has_llm;
     if (c.llm_model) document.getElementById('llmModel').placeholder = '模型名（config: ' + c.llm_model + '）';
   } catch (e) {}
@@ -160,7 +162,7 @@ async function doSearch() {
   const minif = parseFloat(document.getElementById('minif').value) || 0;
   const btn = document.getElementById('searchBtn');
   btn.disabled = true;
-  document.getElementById('status').innerHTML = '<span class="spinner"></span>正在检索、查影响力指数并筛选…';
+  document.getElementById('status').innerHTML = '<span class="spinner"></span>正在检索、查影响力因子并筛选…';
   document.getElementById('resultCard').style.display = 'none';
   try {
     const res = await fetch('/api/search', {
@@ -172,7 +174,7 @@ async function doSearch() {
     if (!res.ok) throw new Error(data.error || '检索失败');
     PAPERS = data.items || [];
     let msg = `关键词「${esc(kw)}」→ ${data.year} 年文献 <b>${data.count}</b> 篇`;
-    if (minif > 0) msg += `（影响力指数 ≥ ${minif}，原始 ${data.total} 篇）`;
+    if (minif > 0) msg += `（影响力因子 ≥ ${minif}，原始 ${data.total} 篇）`;
     document.getElementById('status').innerHTML = msg;
     render();
   } catch (e) {
