@@ -79,6 +79,18 @@ def _get_json(url, params):
     return {}
 
 
+def _since_date(since):
+    """把 since 归一化成 YYYY-MM-DD 起始日：
+    - 年份（int 或 4 位字符串）-> 该年 1 月 1 日；
+    - 已是 YYYY-MM-DD 的字符串 -> 原样返回（供"最近 N 天"用）。"""
+    if not since:
+        return None
+    s = str(since).strip()
+    if re.fullmatch(r"\d{4}", s):
+        return f"{s}-01-01"
+    return s
+
+
 def _blank_record(key):
     """统一的文献记录骨架，两源共用，保证字段一致、便于合并。"""
     return {
@@ -99,8 +111,9 @@ def _blank_record(key):
 def _search_epmc(query, limit=40, since=None):
     """检索 Europe PMC，since=年份则只取该年及以后。返回源内去重的列表。"""
     q = query.strip()
-    if since:
-        q += f" AND (FIRST_PDATE:[{since}-01-01 TO 3000-12-31])"
+    sd = _since_date(since)
+    if sd:
+        q += f" AND (FIRST_PDATE:[{sd} TO 3000-12-31])"
     out, seen, cursor = [], set(), "*"
     while len(out) < limit:
         d = _get_json(EPMC, {
@@ -171,8 +184,9 @@ def _search_openalex(query, limit=40, since=None, email=""):
             "cursor": cursor,
             "select": select,
         }
-        if since:
-            params["filter"] = f"from_publication_date:{since}-01-01"
+        sd = _since_date(since)
+        if sd:
+            params["filter"] = f"from_publication_date:{sd}"
         if email:
             params["mailto"] = email
         d = _get_json(OPENALEX_WORKS, params)
@@ -310,28 +324,47 @@ def search(query, limit=40, since=None):
     return merged[:limit]
 
 
-def search_this_year(query, limit=20, email="", by_impact=True, pool_factor=3):
-    """筛选"今年"的文献并排名。
+def search_recent(query, limit=20, days=None, email="", by_impact=True,
+                  pool_factor=3):
+    """按时间窗检索并排名。
+
+    days>0 —— 只取最近 N 天（发表日 >= 今天-N 天），如 7 / 30 / 90；
+    days 为 None/0 —— 退回"今年"（本自然年，并按 pubYear 二次过滤，排除去年
+        线上先行、今年才被收录的条目）。
 
     by_impact=True（默认）——影响力优先抓取：先抓 limit*pool_factor 的更大候选池，
         富集期刊影响力因子后按 影响力因子→被引 排序，取前 limit。这样高 IF 期刊的
         论文即使相关度排名靠后，也能被"捞"进结果，实现"优先高影响力期刊"。
-    by_impact=False——仅按被引数排名（旧行为，不额外富集 IF、不扩池）。
+    by_impact=False——仅按被引数排名（不额外富集 IF、不扩池）。
     email 用于 OpenAlex 礼貌池（可留空）。"""
-    year = datetime.date.today().year
+    today = datetime.date.today()
+    if days and int(days) > 0:
+        since = (today - datetime.timedelta(days=int(days))).isoformat()
+        year_filter = None      # 已按精确日期卡窗，无需再按年过滤
+    else:
+        since = today.year
+        year_filter = str(today.year)
+
+    def _year_ok(rows):
+        return [r for r in rows if r["year"] == year_filter] if year_filter else rows
+
     if not by_impact:
-        rows = search(query, limit=limit, since=year)
-        rows = [r for r in rows if r["year"] == str(year)]
+        rows = _year_ok(search(query, limit=limit, since=since))
         rows.sort(key=lambda r: int(r.get("cites") or 0), reverse=True)
         return rows
     pool = max(limit, min(limit * max(1, pool_factor), 200))
-    rows = search(query, limit=pool, since=year)
-    rows = [r for r in rows if r["year"] == str(year)]
+    rows = _year_ok(search(query, limit=pool, since=since))
     enrich_impact(rows, email=email)   # 就地回填 journal_impact
     rows.sort(key=lambda r: (
         r.get("journal_impact") if r.get("journal_impact") is not None else -1.0,
         int(r.get("cites") or 0)), reverse=True)
     return rows[:limit]
+
+
+def search_this_year(query, limit=20, email="", by_impact=True, pool_factor=3):
+    """筛选"今年"的文献并排名（= search_recent 的 days=None 特例）。"""
+    return search_recent(query, limit=limit, days=None, email=email,
+                         by_impact=by_impact, pool_factor=pool_factor)
 
 
 # ---------- 期刊影响力富集（参考 main 分支 backend/app/impactfactor.py）----------
@@ -378,20 +411,13 @@ def enrich_impact(papers, email=""):
     return hit
 
 
-def filter_by_impact(papers, min_impact=0.0, include_unknown=False):
+def filter_by_impact(papers, min_impact=0.0):
     """按最低影响力指数过滤。min_impact<=0 时不过滤。
-    include_unknown=True 时保留 journal_impact 未知（None）的文献。"""
+    影响力未知（journal_impact 为 None）一律按 0 处理——min_impact>0 时会被滤除。"""
     if not min_impact or min_impact <= 0:
         return papers
-    out = []
-    for p in papers:
-        v = p.get("journal_impact")
-        if v is None:
-            if include_unknown:
-                out.append(p)
-        elif v >= min_impact:
-            out.append(p)
-    return out
+    return [p for p in papers
+            if (p.get("journal_impact") or 0.0) >= min_impact]
 
 
 # ---------- LLM 翻译 + 核心结论（OpenAI 格式 API，key/base/model 可配置）----------
@@ -506,6 +532,48 @@ def _clip(s, n):
     return s if len(s) <= n else s[:n].rstrip() + "…"
 
 
+def _clean(s):
+    """去 HTML 标签 + 压平空白，但不做长度截断（摘要/翻译/结论用）。"""
+    return strip_html(s or "").strip()
+
+
+def _chunk_by_bytes(text, limit=3500):
+    """把长 markdown 按 UTF-8 字节上限切成多条（企微单条上限约 4096 字节）。
+    优先在换行处断开；单行超限时按字符安全硬切，绝不切断多字节字符。"""
+    chunks, buf, size = [], [], 0
+
+    def flush():
+        nonlocal buf, size
+        if buf:
+            chunks.append("\n".join(buf))
+            buf, size = [], 0
+
+    for ln in text.split("\n"):
+        lb = len(ln.encode("utf-8"))
+        if lb > limit:                      # 单行本身超限：先冲掉已攒的，再按字符硬切
+            flush()
+            cur, csize = "", 0
+            for ch in ln:
+                cbs = len(ch.encode("utf-8"))
+                if csize + cbs > limit:
+                    chunks.append(cur)
+                    cur, csize = ch, cbs
+                else:
+                    cur += ch
+                    csize += cbs
+            if cur:
+                buf, size = [cur], csize
+            continue
+        add = lb + (1 if buf else 0)         # +1 为换行连接符
+        if buf and size + add > limit:
+            flush()
+            add = lb
+        buf.append(ln)
+        size += add
+    flush()
+    return chunks
+
+
 def build_markdown(items, keyword=""):
     """把勾选的文献列成美化后的企微 markdown 正文。
     每篇含：标题、期刊/年份/IF、作者、摘要、翻译、核心结论；顶部含关键词。"""
@@ -529,24 +597,25 @@ def build_markdown(items, keyword=""):
         meta = " · ".join(x for x in (
             it.get("journal"), str(it.get("year") or ""),
             imp_s, it.get("design")) if x)
-        au = _clip(it.get("authors") or "", 70)
-        en = _clip(it.get("abstract") or "", 180)
-        zh = _clip(it.get("abstract_zh") or "", 220)
-        concl = _clip(it.get("abstract_conclusion") or "", 160)
+        au = _clip(it.get("authors") or "", 120)   # 作者列表适度截断（非正文重点）
+        en = _clean(it.get("abstract") or "")        # 摘要：完整，不截断
+        zh = _clean(it.get("abstract_zh") or "")     # 翻译：完整，不截断
+        concl = _clean(it.get("abstract_conclusion") or "")  # 核心结论：完整，不截断
 
         lines = [f"**{i}. {title_md}**"]
         if meta:
             lines.append(f"> <font color=\"info\">{meta}</font>")
         if au:
             lines.append(f"> <font color=\"comment\">👤 {au}</font>")
-        if en:
-            lines.append(f"> 📄 **摘要**：{en}")
+        # 只推翻译 + 核心结论，不推英文原文摘要
         if zh:
             lines.append(f"> 🌐 **翻译**：{zh}")
         if concl:
             lines.append(f"> 💡 **核心结论**：<font color=\"warning\">{concl}</font>")
-        if not en and not zh:
-            lines.append("> <font color=\"comment\">（无摘要）</font>")
+        if not zh and not concl:
+            # 兜底：翻译/结论都没有（未翻译成功）时，退回原文摘要，避免空条目
+            lines.append(f"> 📄 **摘要**：{en}" if en
+                         else "> <font color=\"comment\">（无翻译）</font>")
         blocks.append("\n".join(lines))
     return head, blocks
 
@@ -567,19 +636,13 @@ def push(webhook, items, keyword=""):
             "wecom_webhook 改成真实群机器人地址：企业微信群→设置→群机器人→添加→复制 Webhook；"
             "末尾 key= 后应是一串英文数字，不含中文。")
     head, blocks = build_markdown(items, keyword)
-    buf, size, chunks = [head], len(head.encode("utf-8")), []
-    for b in blocks:
-        bs = len(b.encode("utf-8")) + 2
-        if size + bs > 3500 and len(buf) > 1:
-            chunks.append("\n\n".join(buf))
-            buf, size = [head], len(head.encode("utf-8"))
-        buf.append(b)
-        size += bs
-    chunks.append("\n\n".join(buf))
+    # 完整正文（摘要不截断）：按字节切成多条，单篇过长会自动跨多条发送。
+    full = head.rstrip("\n") + "\n\n" + "\n\n".join(blocks)
+    chunks = _chunk_by_bytes(full, 3500)
     for i, c in enumerate(chunks):
         post_markdown(webhook, c)
         if (i + 1) < len(chunks):
-            time.sleep(2)
+            time.sleep(3)   # 低于企微 20 条/分钟限制
     return len(chunks)
 
 
@@ -587,11 +650,16 @@ if __name__ == "__main__":
     import argparse
     ap = argparse.ArgumentParser()
     ap.add_argument("query")
-    ap.add_argument("--since", type=int)
+    ap.add_argument("--since", type=int, help="起始年份（与 --days 二选一）")
+    ap.add_argument("--days", type=int, help="最近 N 天，如 7/30/90")
     ap.add_argument("--limit", type=int, default=20)
     args = ap.parse_args()
-    rows = (search_this_year(args.query, args.limit) if not args.since
-            else search(args.query, args.limit, args.since))
+    if args.days:
+        rows = search_recent(args.query, args.limit, days=args.days)
+    elif args.since:
+        rows = search(args.query, args.limit, args.since)
+    else:
+        rows = search_this_year(args.query, args.limit)
     enrich_impact(rows)
     print(f"命中 {len(rows)} 篇：")
     for r in rows:

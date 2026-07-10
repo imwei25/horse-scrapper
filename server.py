@@ -79,16 +79,22 @@ class Handler(BaseHTTPRequestHandler):
                     min_if = float(body.get("min_impact") or 0)
                 except (TypeError, ValueError):
                     min_if = 0.0
-                include_unknown = bool(body.get("include_unknown_if", True))
+                try:
+                    days = int(body.get("days") or 0)   # 0 => 今年；7/30/90 => 最近N天
+                except (TypeError, ValueError):
+                    days = 0
                 cfg = load_config()
                 email = (cfg.get("llm", {}) or {}).get("mailto", "") or ""
-                # 影响力优先：search_this_year 内部已扩池抓取、富集 IF 并按
+                # 影响力优先：search_recent 内部已扩池抓取、富集 IF 并按
                 # 影响力因子→被引 排序，这里直接拿到高影响力优先的结果。
-                rows = lit.search_this_year(kw, limit=limit, email=email)
+                rows = lit.search_recent(kw, limit=limit, days=days, email=email)
                 total = len(rows)
                 if min_if > 0:
-                    rows = lit.filter_by_impact(rows, min_if, include_unknown)
+                    rows = lit.filter_by_impact(rows, min_if)
+                label = {7: "最近 7 天", 30: "最近 1 个月",
+                         90: "最近 3 个月"}.get(days, f"{datetime.date.today().year} 年")
                 self._send(200, {"year": datetime.date.today().year,
+                                 "range_label": label, "days": days,
                                  "count": len(rows), "total": total,
                                  "min_impact": min_if, "items": rows})
             elif self.path == "/api/push":

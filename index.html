@@ -97,10 +97,16 @@
         <input type="number" id="minif" value="0" min="0" step="0.5" title="最低影响力因子">
         <small>最低影响力因子</small>
       </div>
+      <div class="field">
+        <select id="days" title="发表时间窗">
+          <option value="0">今年</option>
+          <option value="7">最近 7 天</option>
+          <option value="30">最近 1 个月</option>
+          <option value="90">最近 3 个月</option>
+        </select>
+        <small>时间范围</small>
+      </div>
       <button id="searchBtn" onclick="doSearch()">🔍 检索</button>
-    </div>
-    <div style="margin-top:10px">
-      <label class="inline"><input type="checkbox" id="incUnknown" checked> 影响力因子设为 &gt;0 时，仍保留「未知影响力」的期刊</label>
     </div>
     <details class="cfg" style="margin-top:10px">
       <summary>⚙️ 接口配置（企微 webhook / LLM 翻译 API，留空则用 config.json）</summary>
@@ -167,6 +173,7 @@ async function doSearch() {
   if (!kw) { toast('请输入关键词', false); return; }
   const limit = parseInt(document.getElementById('limit').value) || 20;
   const minif = parseFloat(document.getElementById('minif').value) || 0;
+  const days = parseInt(document.getElementById('days').value) || 0;
   const btn = document.getElementById('searchBtn');
   btn.disabled = true;
   document.getElementById('status').innerHTML = '<span class="spinner"></span>正在检索、查影响力因子并筛选…';
@@ -174,13 +181,12 @@ async function doSearch() {
   try {
     const res = await fetch('/api/search', {
       method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ keyword:kw, limit, min_impact:minif,
-        include_unknown_if: document.getElementById('incUnknown').checked })
+      body: JSON.stringify({ keyword:kw, limit, min_impact:minif, days })
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || '检索失败');
     PAPERS = data.items || [];
-    let msg = `关键词「${esc(kw)}」→ ${data.year} 年文献 <b>${data.count}</b> 篇`;
+    let msg = `关键词「${esc(kw)}」→ ${data.range_label || data.year + ' 年'} 文献 <b>${data.count}</b> 篇`;
     if (minif > 0) msg += `（影响力因子 ≥ ${minif}，原始 ${data.total} 篇）`;
     document.getElementById('status').innerHTML = msg;
     render();
